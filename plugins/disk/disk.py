@@ -145,6 +145,19 @@ PLACE_NAMES = {
     "rest":     ("Система и остальное", "System and other"),
 }
 
+# A thin bar's label is 56 points wide in uDeck: about eight letters.
+SHORT_NAMES = {
+    "docker":   ("Docker", "Docker"),
+    "tart":     ("tart", "tart"),
+    "projects": ("Проекты", "Projects"),
+    "chats":    ("Чаты", "Chats"),
+    "apps":     ("Программы", "Apps"),
+    "appdata":  ("Данные", "App data"),
+    "caches":   ("Кэши", "Caches"),
+    "home":     ("Прочее", "Other"),
+    "rest":     ("Система", "System"),
+}
+
 PROJECT_DIRS = ["Workspace", "Projects", "Developer", "Code", "code", "src", "dev", "repos", "git"]
 
 
@@ -304,7 +317,11 @@ RU = {
     "total": "Всего",
     "storage": "Хранилище macOS",
     "counting": "Считаю, что где лежит — это займёт пару минут",
-    "history_wait": "Рост будет виден через сутки наблюдений",
+    "history_wait": "Рост и «на сколько хватит» появятся через сутки — плагин копит историю",
+    "used": "Занято",
+    "biggest": "Больше всего занимают",
+    "day_short": "за сутки",
+    "hold_short": "хватит {}",
     "nowhere": "Нигде не растёт",
     "counted_at": "Места пересчитаны в {}, следующий раз в {}",
     "more_month": "больше месяца",
@@ -347,7 +364,11 @@ EN = {
     "total": "Total",
     "storage": "macOS Storage",
     "counting": "Counting what lies where — a couple of minutes",
-    "history_wait": "Growth shows after a day of watching",
+    "history_wait": "Growth and how long it lasts show after a day of history",
+    "used": "Used",
+    "biggest": "Taking the most room",
+    "day_short": "day",
+    "hold_short": "lasts {}",
     "nowhere": "Nothing grows",
     "counted_at": "Places counted at {}, next at {}",
     "more_month": "over a month",
@@ -422,7 +443,7 @@ class Words:
                 return "примерно на %d %s" % (n, plural_ru(n, "день", "дня", "дней"))
             if d < 60:
                 n = round(d / 7)
-                return "примерно %d %s" % (n, plural_ru(n, "неделя", "недели", "недель"))
+                return "примерно на %d %s" % (n, plural_ru(n, "неделю", "недели", "недель"))
             return self["more_month"]
         if d < 1:
             return "about %d hours" % max(1, round(d * 24))
@@ -546,102 +567,104 @@ class Disk:
             return "small"
         return "tiny"
 
-    def note(self, text, tone=None):
+    def note(self, text, tone=None, dot=False):
         if self.rows_known is None or "note" in self.rows_known:
             n = {"text": text}
             if tone:
                 n["tone"] = tone
+            if dot:
+                n["dot"] = True
             return {"note": n}
         return {"text": text}
 
     def card(self):
+        """Drawn as uDeck draws the limits of Agents (the operator's taste, 12-04/12-05):
+        thin bars in soft tones with the card's own text, short labels, small notes —
+        no key-value rows and no plain meters, which uDeck sets in a monospaced face."""
         w = Words(self.lang)
         if self.free is None:
-            return {"title": w["title"], "rows": [{"text": w["counting"]}]}
+            return {"title": w["title"], "rows": [self.note(w["counting"])]}
         a = self.analysis()
         st = a["state"]
         card_state = {"crit": "crit", "warn": "warn", "leak": "warn", "ok": "ok"}[st]
-        tint = {"crit": "crit", "warn": "warn", "leak": "warn"}.get(st)
         low = st in ("crit", "warn")
+        tone = card_state if low else None
         frac = a["used"] / a["total"] if a["total"] else 0
-        pname = lambda k: PLACE_NAMES.get(k, (k, k))[0 if w.ru else 1]
-        meter = {"value": round(frac, 4), "label": w["used_pct"].format(round(frac * 100)),
-                 "caption": w["free_of"].format(w.gb(a["free"]), w.gb(a["total"]))}
-        if low:
-            meter["state"] = card_state
+        short = lambda k: SHORT_NAMES.get(k, (k, k))[0 if w.ru else 1]
         card = {"state": card_state, "title": w["title"], "rows": []}
         chip = {"crit": w["chip_crit"], "warn": w["chip_warn"], "leak": w["chip_leak"]}.get(st)
         if chip:
             card["chip"] = chip
         rows = card["rows"]
         size = self.size_class()
+        has_week = a["week"] is not None and a["week_span"] >= 2 * DAY
         calm = a["week"] is not None and a["week"] <= NOISE and a["week_span"] >= DAY - 3600
+        growing = (a["week"] or 0) > NOISE or (a["day"] or 0) > NOISE
 
-        def growth_kv(both):
-            d, wk = a["day"], a["week"]
-            t = tint if ((wk or 0) > NOISE or (d or 0) > NOISE) else ("ok" if calm else None)
-            if both and d is not None and wk is not None and a["week_span"] >= 2 * DAY:
-                label = w["growth_dw"] if a["week_span"] >= WEEK - 3600 else \
-                    (w["growth_d"] + " · " + w.span(a["week_span"]))
-                return {"kv": [label, w.gb(d, True) + " · " + w.gb(wk, True)] + ([t] if t else [])}
-            if wk is not None and a["week_span"] >= 2 * DAY:
-                label = w["growth_w"] if a["week_span"] >= WEEK - 3600 else w["growth_nd"].format(w.span(a["week_span"]))
-                return {"kv": [label, w.gb(wk, True)] + ([t] if t else [])}
-            if d is not None:
-                return {"kv": [w["growth_d"], w.gb(d, True)] + ([t] if t else [])}
-            return None
+        def meter(label, value, caption, state=None):
+            m = {"value": round(max(0.0, min(1.0, value)), 4), "label": label, "caption": caption, "inline": True}
+            if state:
+                m["state"] = state
+            return {"meter": m}
 
-        def leak_text(k):
+        def growth_line():
+            """«Рост за неделю +14 ГБ · за сутки +2,1 ГБ», or why there is none yet."""
+            if a["day"] is None and not has_week:
+                return self.note(w["history_wait"])
+            parts = []
+            if has_week:
+                head = w["growth_w"] if a["week_span"] >= WEEK - 3600 else w["growth_nd"].format(w.span(a["week_span"]))
+                parts.append(head + " " + w.gb(a["week"], True))
+            if a["day"] is not None:
+                parts.append((w["growth_d"] if not parts else w["day_short"]) + " " + w.gb(a["day"], True))
+            t = card_state if (growing and st != "ok") else ("ok" if calm else None)
+            return self.note(" · ".join(parts), t, dot=True)
+
+        def leak_line():
+            k = a["leaks"][0]
             n = a["streak"].get(k, 0)
-            if n >= LEAK_DAYS:
-                return w.days(n)
-            return w["grows_week"].format(w.gb(a["pweek"].get(k, 0), True))
+            how = w["grows_days"].format(w.days(n), w.gb(a["pweek"].get(k, 0), True)) if n >= LEAK_DAYS \
+                else w["grows_week"].format(w.gb(a["pweek"].get(k, 0), True))
+            return self.note("%s: %s" % (PLACE_NAMES[k][0 if w.ru else 1], how[0].lower() + how[1:]), "warn", dot=True)
+
+        free_line = w["free_of"].format(w.gb(a["free"]), w.gb(a["total"]))
+        if a["rate"] is not None:
+            free_line += " · " + w["hold_short"].format(w.lasts(a["free"], a["rate"]))
 
         if size == "tiny":
-            m = {"value": round(frac, 4), "label": w["free"], "caption": w.gb(a["free"])}
-            if low:
-                m["state"] = card_state
-            rows.append({"meter": m})
+            rows.append(meter(w["free"], a["free"] / a["total"], w.gb(a["free"]), card_state))
             return card
 
-        rows.append({"meter": meter})
-        g = growth_kv(size != "small")
+        rows.append(meter(w["used"], frac, "%d %%" % round(frac * 100), card_state))
+        rows.append(self.note(free_line, tone))
+
         if size == "small":
-            if g:
-                rows.append(g)
-            if a["leaks"]:
-                rows.append({"kv": [w["leaks"], "%s, %s" % (pname(a["leaks"][0]), leak_text(a["leaks"][0])), "warn"]})
-            elif calm and not low:
-                rows.append({"kv": [w["cleanup"], w["works"], "ok"]})
-            else:
-                rows.append({"kv": [w["hold"], w.lasts(a["free"], a["rate"])] + ([card_state] if low else [])})
-            if not g and a["day"] is None:
-                rows.append(self.note(w["history_wait"]))
+            rows.append(leak_line() if a["leaks"] else growth_line())
             return card
 
-        if g:
-            rows.append(g)
-        rows.append({"kv": [w["hold"], w.lasts(a["free"], a["rate"])] + ([card_state] if low else [])})
+        rows.append(growth_line())
+        if a["leaks"]:
+            rows.append(leak_line())
 
         if size == "medium":
             grow = a["pweek"] if a["pweek"] else a["pday"]
-            if not grow:
-                rows.append(self.note(w["counting"] if a["places"] is None else w["history_wait"]))
-            else:
-                head = w["leaks"] if a["leaks"] else (w["growth_w"] if a["pweek"] else w["growth_d"])
-                rows.append(self.note(head))
-                order = a["leaks"] + [k for k, _ in sorted(grow.items(), key=lambda kv: -abs(kv[1]))
+            if grow:
+                order = a["leaks"] + [k for k, _ in sorted(grow.items(), key=lambda kv: -kv[1])
                                       if k not in a["leaks"] and k != "rest"]
-                order = [k for k in order if k in a["leaks"] or abs(grow.get(k, 0)) >= 0.05 * GB]
-                if not order:
-                    rows.append({"kv": [w["nowhere"], "", "ok"]})
-                for k in order[:3]:
+                order = [k for k in order if k in a["leaks"] or grow.get(k, 0) >= 0.05 * GB][:3]
+                top = max([grow.get(k, 0) for k in order] + [1])
+                for k in order:
                     v = grow.get(k, 0)
-                    label = pname(k)
-                    if k in a["leaks"] and a["streak"].get(k, 0) >= LEAK_DAYS:
-                        label += " — " + w["days_row"].format(w.days(a["streak"][k]))
-                    t = "warn" if k in a["leaks"] else ("ok" if v <= -0.05 * GB else None)
-                    rows.append({"kv": [label, w.gb(v, True)] + ([t] if t else [])})
+                    rows.append(meter(short(k), v / top, w.gb(v, True), "warn" if k in a["leaks"] else "ok"))
+                if not order and a["places"] is not None:
+                    rows.append(self.note(w["nowhere"], "ok", dot=True))
+            elif a["places"] is None:
+                rows.append(self.note(w["counting"]))
+            else:  # no growth yet: what takes the most room, so the first day is not an empty card
+                rows.append(self.note(w["biggest"]))
+                places = sorted(((v, k) for k, v in a["places"].items() if k != "rest"), reverse=True)[:3]
+                for v, k in places:
+                    rows.append(meter(short(k), v / places[0][0], w.gb(v), "ok"))
             card["actions"] = [{"label": w["storage"], "run": ["open", "x-apple.systempreferences:com.apple.settings.Storage"]}]
             return card
 
@@ -650,11 +673,9 @@ class Disk:
             rows.append(self.note(w["counting"]))
         else:
             rows.append(self.note(w["parts"]))
+            biggest = max(a["places"].values())
             for k, v in sorted(a["places"].items(), key=lambda kv: -kv[1]):
-                m = {"value": round(v / a["total"], 4), "label": pname(k), "caption": w.gb(v), "inline": True}
-                if k in a["leaks"]:
-                    m["state"] = "warn"
-                rows.append({"meter": m})
+                rows.append(meter(short(k), v / biggest, w.gb(v), "warn" if k in a["leaks"] else "ok"))
         spark = self.spark()
         if spark:
             vals, first, last = spark
@@ -663,12 +684,12 @@ class Disk:
         if a["places"] is not None and (a["pday"] or a["pweek"]):
             rows.append(self.note(w["by_place"]))
             trs = []
-            for k, v in sorted(a["places"].items(), key=lambda kv: -(a["pweek"].get(kv[0]) or a["pday"].get(kv[0]) or 0)):
-                name = pname(k)
+            order = sorted(a["places"].items(), key=lambda kv: -(a["pweek"].get(kv[0]) or a["pday"].get(kv[0]) or 0))
+            for k, v in order:
+                name = PLACE_NAMES.get(k, (k, k))[0 if w.ru else 1]
                 if k in a["leaks"]:
                     name += " · " + w["chip_leak"].lower()
-                dd = a["pday"].get(k)
-                ww = a["pweek"].get(k)
+                dd, ww = a["pday"].get(k), a["pweek"].get(k)
                 trs.append([name, w.gb(v), w.gb(dd, True) if dd is not None else "—", w.gb(ww, True) if ww is not None else "—"])
             sd = sum(a["pday"].values()) if a["pday"] else None
             sw = sum(a["pweek"].values()) if a["pweek"] else None
@@ -677,8 +698,6 @@ class Disk:
             rows.append({"table": {"columns": [{"title": w["place"]}, {"title": w["now"], "align": "trailing"},
                                                {"title": w["day"], "align": "trailing"},
                                                {"title": w["week"], "align": "trailing"}], "rows": trs}})
-        elif a["places"] is not None:
-            rows.append(self.note(w["history_wait"]))
         if a["counted_at"]:
             t0 = time.strftime("%H:%M", time.localtime(a["counted_at"]))
             t1 = time.strftime("%H:%M", time.localtime(a["counted_at"] + PLACES_EVERY))
