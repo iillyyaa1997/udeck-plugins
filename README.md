@@ -1,5 +1,7 @@
 # uDeck plugins
 
+> **This catalogue is frozen** and takes no new plugins. **Каталог заморожен** и новые плагины не принимает.
+
 The official plugin repository for [uDeck](https://github.com/iillyyaa1997/udeck),
 the panel at the top edge of your Mac's screen. Everything in uDeck's panel is a
 plugin, and this is where plugins that somebody has read are published.
