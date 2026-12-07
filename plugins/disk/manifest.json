@@ -1,0 +1,26 @@
+{
+  "id": "disk",
+  "name": "Disk",
+  "version": "1.0.0",
+  "api": 1,
+  "minUDeck": "0.9.52",
+  "kind": "resident",
+  "description": "How much room is left on this Mac, how fast it is going and where it goes; warns when space runs low or something keeps growing.",
+  "author": "Ilya Volkov",
+  "run": ["./disk.py"],
+  "permissions": {
+    "read": ["~/*", "/Applications/*", "/private/tmp/*", "/private/var/folders/*"],
+    "exec": ["open"]
+  },
+  "settings": [
+    { "key": "warn_gb", "type": "int", "default": 30, "min": 2, "max": 2000,
+      "label": "Low on space below, GB", "help": "The card turns yellow and one notification comes." },
+    { "key": "crit_gb", "type": "int", "default": 10, "min": 1, "max": 1000,
+      "label": "Almost full below, GB", "help": "The card turns red and one more notification comes." },
+    { "key": "leak_week_gb", "type": "int", "default": 10, "min": 1, "max": 2000,
+      "label": "Leaking: growth in a week, GB", "help": "A place that grows this much in a week is leaking." },
+    { "key": "leak_days", "type": "int", "default": 3, "min": 2, "max": 7,
+      "label": "Leaking: days of growth in a row", "help": "A place that grows every day this many days running is leaking." }
+  ],
+  "window": { "defaultWidth": 4, "defaultHeight": 3, "minWidth": 2, "minHeight": 1 }
+}
